@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>softprint: which page does Claude read better?</title>
+<style>
+:root { color-scheme: light; --card: #fff; --back: #f5f4f0; --ink: #191919; --quiet: #5f5f5f; --line: #dcdad3;
+  --soft: #257de0; --crisp: #f47230; --other: #8b8b86; --bad: #d42a1e; --bad-wash: rgba(226, 40, 26, .30) }
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; --card: #191919; --back: #101010; --ink: #efefef;
+  --quiet: #a3a3a3; --line: #383838; --soft: #338ced; --crisp: #e76624; --other: #8f8f8a; --bad: #ff6a5c; --bad-wash: rgba(226, 40, 26, .42) } }
+* { box-sizing: border-box }
+body { margin: 0; background: var(--back); color: var(--ink); font: 16px/1.5 system-ui, "Segoe UI", sans-serif }
+main { max-width: 1200px; margin: 0 auto; padding: 28px 20px 60px }
+h1 { font-size: clamp(24px, 3.4vw, 36px); line-height: 1.15; margin: 0 0 6px; letter-spacing: -.01em }
+h2 { font-size: 21px; margin: 44px 0 4px }
+p { margin: 0 0 14px; max-width: 78ch; color: var(--quiet) }
+p b, td b { color: var(--ink) }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; margin-top: 18px }
+figure { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px }
+figure h3 { margin: 0 0 8px; font-size: 16px; display: flex; gap: 8px; align-items: center; min-height: 34px }
+figure h3 output { margin-left: auto; font-variant-numeric: tabular-nums; font-size: 24px }
+.dot { width: 11px; height: 11px; border-radius: 50%; background: var(--c) }
+.page { position: relative; cursor: crosshair; touch-action: pan-y; background: #fff; max-width: 554px; margin-top: 12px }
+.page img, .page svg { display: block; width: 100%; height: auto; image-rendering: pixelated }
+.page svg { position: absolute; inset: 0; height: 100% }
+.page rect.bad { fill: var(--bad-wash); stroke: #d42a1e; stroke-width: .5; opacity: 0 }
+.shown .page rect.bad { opacity: 1; transition: opacity .15s; transition-delay: calc(var(--row) * 28ms) }
+.page rect.lens { fill: none; stroke: #111; stroke-width: 1 }
+.strip { max-width: 554px }
+.strip canvas { display: block; width: 100%; image-rendering: pixelated; background: #fff }
+.read { display: grid; font: 17px/1.5 ui-monospace, Consolas, monospace; text-align: center; color: var(--quiet); min-height: 27px }
+.read b { color: #fff; background: #d42a1e; border-radius: 4px; margin: 1px 5px }
+.mix { display: flex; flex-wrap: wrap; gap: 10px 22px; margin: 6px 0 14px; font-size: 14px; align-items: center }
+.mix span { display: inline-flex; gap: 6px; align-items: center } .mix canvas { width: 40px; height: 52px; image-rendering: pixelated; border-radius: 3px }
+.pair:not(.shown) .answer { visibility: hidden }
+button { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--quiet); border-radius: 8px; padding: 7px 14px; cursor: pointer }
+button:hover, button:focus-visible { border-color: var(--soft); outline: 2px solid var(--soft); outline-offset: 1px }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px }
+.chart { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px 8px; margin: 14px 0; overflow-x: auto }
+.chart svg { display: block; width: 100%; min-width: 640px; height: auto; font: 13px system-ui, "Segoe UI", sans-serif }
+.chart text { fill: var(--ink) } .chart .tick { fill: var(--quiet) } .chart .grid { stroke: var(--line) }
+table { border-collapse: collapse; font-size: 14px; margin: 8px 0 } td, th { text-align: left; padding: 3px 14px 3px 0; border-bottom: 1px solid var(--line) }
+textarea { width: 100%; min-height: 110px; font: 14px/1.4 ui-monospace, Consolas, monospace; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px }
+#own { display: block; margin-top: 10px; max-width: 100%; background: #fff }
+#tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--back); font-size: 13px; padding: 4px 9px; border-radius: 6px; display: none; z-index: 9 }
+@media (prefers-reduced-motion: reduce) { .shown .page rect.bad { transition: none } }
+</style>
+<main>
+<h1 id="title">Same text, same price. Which page does Claude read better?</h1>
+<p id="lead"></p>
+<div class="pair" id="pair"></div>
+<div class="bar"><button id="show">Show what Claude read</button><button id="next">Another page</button><span id="where" style="color:var(--quiet)"></span></div>
+<div id="mixes" style="display:none"><h2>What gets mixed up</h2>
+<p>The eight most frequent mistakes on all pages: the letter on the page, the letter that Claude wrote, and how often. First row: the crisp letters. Second row: the soft ones.</p></div>
+<div id="charts"></div>
+<h2>Your own text</h2>
+<p>This is the picture that a model would get, at most one full page. To try it, copy the picture into a chat with an AI and ask it to write down the text. This box knows the 94 letters, digits and signs of a plain keyboard and writes all others as a number. The program itself also draws letters such as é.</p>
+<textarea id="text" spellcheck="false" aria-label="Your own text"></textarea>
+<canvas id="own"></canvas>
+<p id="price" style="margin-top:8px"></p>
+</main>
+<div id="tip"></div>
+<script>
+const D = /*DATA*/null, CELL = [5, 8], PAD = 6, LENS = [14, 3], ZOOM = 8, NOTHING = '\u2423'
+const $ = id => document.getElementById(id), SVG = 'http://www.w3.org/2000/svg'
+const make = (name, attrs = {}, parent, text) => {
+  const e = 'svg g rect circle line text path'.split(' ').includes(name) ? document.createElementNS(SVG, name) : document.createElement(name)
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v)
+  if (text != null) e.textContent = text
+  if (parent) parent.append(e)
+  return e
+}
+const tip = (event, text) => {
+  $('tip').style.display = text ? 'block' : 'none'
+  if (text) Object.assign($('tip').style, { left: Math.min(event.clientX + 14, innerWidth - 230) + 'px', top: event.clientY + 16 + 'px' }), $('tip').textContent = text
+}
+const percent = x => (100 * x).toFixed(x < .0995 ? 1 : 0) + '%'
+
+// ---- the two pages ----
+let page = 0, spot = [20, 4], sheets = []
+function drawPair() {
+  const P = D.pages[page]
+  $('pair').replaceChildren()
+  sheets = D.pair.map(kind => {
+    const S = P.versions[kind.name], fig = make('figure', { style: `--c:var(--${kind.family})` }, $('pair'))
+    const head = make('h3', {}, fig)
+    make('span', { class: 'dot' }, head); make('span', {}, head, kind.label)
+    make('output', { class: 'answer' }, head, percent(S.wrong / S.wrote.length) + ' wrong')
+    const strips = Array.from({ length: LENS[1] }, () => {
+      const strip = make('div', { class: 'strip' }, fig)
+      return { lens: make('canvas', { width: LENS[0] * CELL[0] * ZOOM, height: (CELL[1] + 1) * ZOOM }, strip), read: make('div', { class: 'read answer', style: `grid-template-columns: repeat(${LENS[0]}, 1fr)` }, strip) }
+    })
+    const box = make('div', { class: 'page' }, fig), [w, h] = P.size
+    const img = make('img', { src: S.png, alt: `${kind.label}: a page with ${S.wrote.length} random letters`, width: w, height: h }, box)
+    const svg = make('svg', { viewBox: `0 0 ${w} ${h}` }, box)
+    const cells = {}
+    let n = 0
+    P.rows.forEach((row, r) => [...row].forEach((c, x) => {
+      if (c === ' ') return
+      const wrote = S.wrote[n++]
+      cells[r + ',' + x] = [c, wrote]
+      if (c !== wrote) make('rect', { class: 'bad', x: PAD + x * CELL[0], y: PAD + r * CELL[1], width: CELL[0], height: CELL[1], style: `--row:${r}` }, svg)
+    }))
+    const frame = make('rect', { class: 'lens', width: LENS[0] * CELL[0], height: LENS[1] * CELL[1] }, svg)
+    const at = e => { const b = box.getBoundingClientRect(); return [((e.clientX - b.left) / b.width * w - PAD) / CELL[0], ((e.clientY - b.top) / b.height * h - PAD) / CELL[1]] }
+    box.onpointermove = box.onpointerdown = e => {
+      const [x, y] = at(e); spot = [x, y]; look()
+      const cell = cells[Math.floor(y) + ',' + Math.floor(x)]
+      tip(e, cell && $('pair').classList.contains('shown') && (cell[0] === cell[1] ? `${cell[0]}  read correctly` : `on the page: ${cell[0]}   Claude wrote: ${cell[1] === ' ' ? 'nothing' : cell[1]}`))
+    }
+    box.onpointerleave = () => tip()
+    img.onload = look
+    return { img, frame, strips, cells }
+  })
+  $('where').textContent = `Page ${page + 1} of ${D.pages.length}. Move over a page to look at other letters.`
+}
+function look() {
+  const rows = D.pages[page].rows, X = Math.max(0, Math.min(rows[0].length - LENS[0], Math.round(spot[0] - LENS[0] / 2)))
+  const Y = Math.max(0, Math.min(rows.length - LENS[1], Math.round(spot[1] - LENS[1] / 2)))
+  for (const s of sheets) {
+    const px = PAD + X * CELL[0], py = PAD + Y * CELL[1]
+    s.frame.setAttribute('x', px); s.frame.setAttribute('y', py)
+    s.strips.forEach(({ lens, read }, r) => {
+      const g = lens.getContext('2d')
+      g.imageSmoothingEnabled = false
+      g.fillStyle = '#fff'; g.fillRect(0, 0, lens.width, lens.height)
+      g.drawImage(s.img, px, py + r * CELL[1], LENS[0] * CELL[0], CELL[1], 0, ZOOM / 2, lens.width, CELL[1] * ZOOM)
+      read.replaceChildren()
+      for (let x = X; x < X + LENS[0]; x++) {
+        const cell = s.cells[Y + r + ',' + x]
+        make(cell && cell[0] !== cell[1] ? 'b' : 'span', {}, read, !cell ? '' : cell[1] === ' ' ? NOTHING : cell[1])
+      }
+    })
+  }
+}
+function reveal() {
+  $('pair').classList.add('shown')
+  $('title').textContent = 'Claude reads the blurry page better.'
+  const [crisp, soft] = [D.charts[0].rows[0], D.charts[0].rows[1]].map(r => percent(r.mean))
+  $('lead').innerHTML = `Red marks what Opus 5.6 misread on this page. On all ${D.charts[0].rows[0].values.length} pages together it misread <b>${crisp}</b> of the crisp letters and <b>${soft}</b> of the soft ones. The price is the same.`
+  $('show').style.display = 'none'
+  $('mixes').style.display = 'block'
+}
+$('lead').innerHTML = 'Both pages show the same random letters, and both cost <b>' + Math.ceil(D.pages[0].size[0] / 28) * Math.ceil(D.pages[0].size[1] / 28) + ' image tokens</b>. The left one has the crisp pixel letters that a popular tool uses. Make a guess, then look.'
+$('show').onclick = reveal
+$('next').onclick = () => { page = (page + 1) % D.pages.length; drawPair(); look() }
+drawPair()
+if (location.hash === '#shown') reveal()
+
+// ---- every reading as a dot ----
+for (const chart of D.charts) {
+  make('h2', {}, $('charts'), chart.title)
+  make('p', {}, $('charts')).innerHTML = chart.note
+  const W = 1000, L = 330, R = 150, H = 38, high = 24 + chart.rows.length * H + 26, box = make('div', { class: 'chart' }, $('charts'))
+  const svg = make('svg', { viewBox: `0 0 ${W} ${high}`, role: 'img', 'aria-label': chart.title }, box)
+  const top = Math.min(1, Math.ceil(10 * Math.max(...chart.rows.flatMap(r => r.values)) + 1e-9) / 10), x = v => L + (W - L - R) * v / top
+  for (let t = 0; t <= top + 1e-9; t += top > .5 ? .2 : .1) {
+    make('line', { class: 'grid', x1: x(t), x2: x(t), y1: 14, y2: high - 24 }, svg)
+    make('text', { class: 'tick', x: x(t), y: high - 8, 'text-anchor': 'middle' }, svg, Math.round(100 * t) + '%')
+  }
+  chart.rows.forEach((row, i) => {
+    const y = 24 + i * H + H / 2, color = `var(--${row.family})`, g = make('g', {}, svg), seen = {}
+    make('circle', { cx: 8, cy: y, r: 5, fill: color }, g)
+    make('text', { x: 22, y: y + 4 }, g, row.label)
+    row.values.forEach((v, n) => {
+      const k = Math.round(v * 200), up = seen[k] = (seen[k] || 0) + 1
+      const d = make('circle', { cx: x(v), cy: y + (up % 2 ? 1 : -1) * Math.floor(up / 2) * 2.6, r: 4.5, fill: color, 'fill-opacity': .38 }, g)
+      d.onpointermove = e => tip(e, `${row.label}, page ${n + 1}: ${percent(v)}`); d.onpointerleave = () => tip()
+    })
+    make('line', { x1: x(row.low), x2: x(row.high), y1: y, y2: y, stroke: 'var(--ink)', 'stroke-width': 2 }, g)
+    make('line', { x1: x(row.mean), x2: x(row.mean), y1: y - 11, y2: y + 11, stroke: 'var(--ink)', 'stroke-width': 3 }, g)
+    make('text', { x: W - R + 14, y: y + 4, 'font-weight': 600 }, g, percent(row.mean))
+    make('text', { class: 'tick', x: W - R + 62, y: y + 4 }, g, `${percent(row.low)} to ${percent(row.high)}`)
+  })
+}
+
+// ---- price against mistakes ----
+{
+  const W = 1000, H = 430, L = 62, R = 190, T = 20, B = 52, C = D.curve
+  make('h2', {}, $('charts'), 'Larger letters cost more. What do they buy?')
+  make('p', {}, $('charts')).innerHTML = C.note
+  const svg = make('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Share of misread letters against pixels for one letter' }, make('div', { class: 'chart' }, $('charts')))
+  const x = v => L + (W - L - R) * (v - 22) / 40, y = v => T + (H - T - B) * (Math.log(1) - Math.log(v)) / (Math.log(1) - Math.log(.005))
+  for (const t of [.01, .03, .1, .3, 1]) {
+    make('line', { class: 'grid', x1: L, x2: W - R, y1: y(t), y2: y(t) }, svg)
+    make('text', { class: 'tick', x: L - 8, y: y(t) + 4, 'text-anchor': 'end' }, svg, 100 * t + '%')
+  }
+  for (const t of [25, 30, 35, 40, 45, 50, 55, 60]) make('text', { class: 'tick', x: x(t), y: H - B + 20, 'text-anchor': 'middle' }, svg, t)
+  make('text', { class: 'tick', x: (L + W - R) / 2, y: H - 10, 'text-anchor': 'middle' }, svg, 'pixels for one letter: this is what you pay for')
+  for (const line of C.lines) {
+    const color = `var(--${line.family})`, end = line.points[line.points.length - 1]
+    make('path', { d: line.points.map((p, i) => (i ? 'L' : 'M') + x(p.pixels) + ' ' + y(p.mean)).join(' '), fill: 'none', stroke: color, 'stroke-width': 2 }, svg)
+    make('text', { x: x(end.pixels) + 14, y: y(end.mean) + 4, 'font-weight': 600 }, svg, line.label)
+    for (const p of line.points) {
+      make('line', { x1: x(p.pixels), x2: x(p.pixels), y1: y(p.low), y2: y(p.high), stroke: color, 'stroke-width': 2 }, svg)
+      make('circle', { cx: x(p.pixels), cy: y(p.mean), r: 5.5, fill: color, stroke: 'var(--card)', 'stroke-width': 2 }, svg)
+      const hit = make('circle', { cx: x(p.pixels), cy: y(p.mean), r: 16, fill: 'transparent' }, svg)
+      hit.onpointermove = e => tip(e, `${line.label}, ${p.pixels} pixels: ${percent(p.mean)} (${percent(p.low)} to ${percent(p.high)})`); hit.onpointerleave = () => tip()
+    }
+  }
+}
+
+// ---- the letters that are mixed up most, enlarged ----
+for (const kind of D.pair) {
+  const F = D.fonts[kind.name], row = make('div', { class: 'mix' }, $('mixes')), sheet = new Image()
+  make('span', { class: 'dot', style: `--c:var(--${kind.family})` }, row)
+  sheet.onload = () => {
+    for (const [shown, wrote, times] of D.mixups[kind.name]) {
+      const chip = make('span', { title: `${shown} read as ${wrote}, ${times} times` }, row)
+      for (const char of [shown, wrote]) {
+        const g = make('canvas', { width: F.box[0], height: F.box[1] }, chip).getContext('2d')
+        g.drawImage(sheet, -F.letters.indexOf(char) * F.box[0], 0)
+      }
+      chip.append(`${shown} as ${wrote}: ${times}`)
+    }
+  }
+  sheet.src = F.png
+}
+
+// ---- your own text ----
+const font = new Image()
+font.onload = () => {
+  const c = make('canvas', { width: font.width, height: font.height }), g = c.getContext('2d')
+  g.drawImage(font, 0, 0)
+  const dark = g.getImageData(0, 0, c.width, c.height).data, [bw, bh, margin] = D.fonts.soft.box
+  const draw = () => {
+    const known = c => c === ' ' || D.fonts.soft.letters.includes(c) ? c : /\p{Zs}/u.test(c) ? ' ' : `<U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}>`
+    const all = [...[...$('text').value.replace(/\n+$/, '').replaceAll('\n', '\u00b6').replaceAll('\t', '\u2192')].map(known).join('')]
+    const most = Math.floor((728 - 2 * PAD) / CELL[1]), wide = Math.min(1568, Math.max(277, 2 * PAD + CELL[0] * Math.ceil(Math.sqrt(all.length * 5))))
+    const columns = Math.floor((wide - 2 * PAD) / CELL[0]), flat = all.slice(0, columns * most), rows = Math.max(1, Math.ceil(flat.length / columns))
+    const w = 2 * PAD + columns * CELL[0], h = 2 * PAD + rows * CELL[1], ink = new Float32Array(w * h)
+    flat.forEach((char, i) => {
+      const k = D.fonts.soft.letters.indexOf(char), x0 = PAD + i % columns * CELL[0] - margin, y0 = PAD + Math.floor(i / columns) * CELL[1] - margin
+      if (k >= 0) for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++)
+        if (x0 + x >= 0 && x0 + x < w && y0 + y >= 0 && y0 + y < h) ink[(y0 + y) * w + x0 + x] += 1 - dark[4 * (y * c.width + k * bw + x)] / 255
+    })
+    const own = $('own'), pixels = new ImageData(w, h)
+    ink.forEach((v, i) => { pixels.data.fill(255 * (1 - Math.min(1, v)), 4 * i, 4 * i + 3); pixels.data[4 * i + 3] = 255 })
+    own.width = w; own.height = h; own.getContext('2d').putImageData(pixels, 0, 0)
+    const tokens = Math.ceil(w / 28) * Math.ceil(h / 28)
+    $('price').innerHTML = `<b>${flat.length.toLocaleString('en')} letters</b> on ${w} x ${h} pixels cost <b>${tokens.toLocaleString('en')} image tokens</b>: ${(flat.length / tokens).toFixed(1)} letters for one token.` + (all.length > flat.length ? ` The page is full: ${(all.length - flat.length).toLocaleString('en')} more letters would need another one.` : '')
+  }
+  $('text').value = D.sample; $('text').oninput = draw; draw()
+}
+font.src = D.fonts.soft.png
+</script>
