@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "softprint"
+version = "0.1.0"
+description = "Text as pictures for AI models, in soft letters that Claude misreads less often than crisp ones"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT AND OFL-1.1 AND BSD-2-Clause"
+license-files = ["LICENSE", "NOTICE.md", "softprint/fonts/*LICENSE.txt", "softprint/fonts/*OFL.txt"]
+dependencies = ["numpy>=1.24"]
+
+[project.scripts]
+softprint = "softprint.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pillow>=10.1"]
+fonts = ["fonttools>=4.50", "skia-pathops>=0.8"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["softprint"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
